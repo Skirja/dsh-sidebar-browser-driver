@@ -635,6 +635,29 @@ window.__ModuleLoader__.load({
       return btoa(binary)
     }
 
+    /**
+     * Turn a captured NativeImage into base64 PNG bytes.
+     * A sandboxed renderer has no Node binary globals, so `toPNG()` throws there. The data URL is
+     * a plain string and works in every context; the byte route stays as a fallback for runtimes
+     * that do expose one.
+     * @param {Electron.NativeImage} image - result of `capturePage()`.
+     * @returns {string} base64 PNG payload, or '' when the runtime cannot encode it.
+     */
+    function encodeCapture(image) {
+      try {
+        const dataUrl = image.toDataURL()
+        if (typeof dataUrl === 'string') {
+          const comma = dataUrl.indexOf(',')
+          if (comma > 0 && comma < dataUrl.length - 1) return dataUrl.slice(comma + 1)
+        }
+      } catch { /* fall through to the byte route */ }
+      try {
+        const png = image.toPNG()
+        if (png !== undefined && png !== null && png.byteLength > 0) return base64Of(new Uint8Array(png))
+      } catch { /* no Node binary support in this renderer */ }
+      return ''
+    }
+
     async function reloadAndWait(el, timeoutMs = 15_000) {
       const loaded = new Promise((resolve) => {
         el.addEventListener('dom-ready', () => resolve(true), { once: true })
@@ -994,8 +1017,16 @@ window.__ModuleLoader__.load({
         `capturePage did not answer in 8 s (window ${visibility}, frame ${Math.round(rect.width)}x${Math.round(rect.height)}); bring the DSH window to the front and keep it visible`,
       )
       const size = image.getSize()
-      const png = image.toPNG()
-      let blankRatio = 0
+      if (!size || size.width < 1 || size.height < 1) {
+        throw fail('IMAGE_FAILED', 'the capture came back empty; bring the DSH window to the front and retry')
+      }
+      const imageBase64 = encodeCapture(image)
+      if (imageBase64 === '') {
+        throw fail('IMAGE_FAILED', 'the renderer could not encode the capture; the frame may still be blank')
+      }
+      // Pixel sampling needs the raw bitmap, which a sandboxed renderer cannot allocate. The
+      // ratio is best-effort: omit it instead of reporting a misleading zero.
+      let blankRatio
       try {
         const bitmap = image.toBitmap()
         let sampled = 0
@@ -1008,14 +1039,14 @@ window.__ModuleLoader__.load({
           if (Math.abs(red - 255) + Math.abs(green - 255) + Math.abs(blue - 255) > 24) varied += 1
         }
         blankRatio = sampled === 0 ? 0 : varied / sampled
-      } catch { /* bitmap may be unavailable */ }
+      } catch { /* bitmap sampling is unavailable in a sandboxed renderer */ }
       return {
         tabId,
         url: urlOf(el),
         width: size.width,
         height: size.height,
-        blankRatio,
-        imageBase64: base64Of(new Uint8Array(png)),
+        ...(blankRatio === undefined ? {} : { blankRatio }),
+        imageBase64,
       }
     }
 

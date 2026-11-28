@@ -1,6 +1,6 @@
-{
+﻿{
   "name": "dsh-sidebar-browser-driver",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Agent tools for the DeepSeek Harness Desktop sidebar browser.",
   "type": "module",
   "license": "MIT",
