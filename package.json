@@ -1,0 +1,57 @@
+{
+  "name": "dsh-sidebar-browser-driver",
+  "version": "0.1.0",
+  "description": "Agent tools for the DeepSeek Harness Desktop sidebar browser.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "browser-automation",
+    "electron",
+    "webview",
+    "ai-agent",
+    "desktop"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Skirja/dsh-sidebar-browser-driver.git"
+  },
+  "homepage": "https://github.com/Skirja/dsh-sidebar-browser-driver#readme",
+  "bugs": {
+    "url": "https://github.com/Skirja/dsh-sidebar-browser-driver/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "skills",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-sidebar-browser",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Sidebar browser driver",
+    "description": "Tool agent untuk membaca dan menggerakkan browser sidebar DSH: buka halaman, snapshot, klik, ketik, pilih, upload file, screenshot, console, dan network request. Hanya Desktop.",
+    "detail": "docs/DETAIL.md"
+  }
+}

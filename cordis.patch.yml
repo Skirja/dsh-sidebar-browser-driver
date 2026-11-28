@@ -1,0 +1,6 @@
+- insert:
+    - id: sidebar-browser-driver
+      name: dsh-sidebar-browser-driver
+      config:
+        allowedHosts:
+          - example.com

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Sidebar browser driver">
+  <rect x="4" y="9" width="56" height="46" rx="7" fill="#1f6feb"/>
+  <rect x="10" y="17" width="44" height="32" rx="4" fill="#f6f8fa"/>
+  <circle cx="13.5" cy="13" r="1.8" fill="#9fd0ff"/>
+  <circle cx="19" cy="13" r="1.8" fill="#9fd0ff"/>
+  <circle cx="24.5" cy="13" r="1.8" fill="#9fd0ff"/>
+  <rect x="14" y="22" width="20" height="3" rx="1.5" fill="#8b949e"/>
+  <rect x="14" y="29" width="30" height="3" rx="1.5" fill="#c9d1d9"/>
+  <rect x="14" y="36" width="24" height="3" rx="1.5" fill="#c9d1d9"/>
+  <path d="M38 44l9-14 3 5-8 12z" fill="#1f6feb" stroke="#f6f8fa" stroke-width="2" stroke-linejoin="round"/>
+</svg>

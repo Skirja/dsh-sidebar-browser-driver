@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Sidebar browser driver",
+    "description": "Agent tools that read and drive the DSH sidebar browser: open pages, snapshot, click, type, select, upload files, screenshots, console, and network requests. Desktop only.",
+    "detail": "docs/DETAIL.md"
+  }
+}
