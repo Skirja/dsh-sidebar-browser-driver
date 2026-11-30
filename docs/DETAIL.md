@@ -27,7 +27,12 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 
 - **No persistence.** The panel's partition is in-memory, so cookies and logins disappear when the
   app quits. There is no import from Chrome/Edge.
-- **No dialogs.** `alert`/`confirm`/`prompt` are auto-cancelled by the shell; downloads are blocked.
+- **Screenshots** are flattened over white, so text stays readable. While the DSH window is hidden
+  or minimized the capture is the last painted frame, flagged as stale; a never-painted tab fails
+  with `NOT_VISIBLE`. Bring the window forward for a live frame.
+- **Click and press** need the on-screen tab: other tabs refuse with `NOT_VISIBLE` rather than
+  silently dropping input. Snapshot, type, select, scroll, upload, console, and network keep
+  working while the window is hidden.
 - **Console** starts capturing at `dom-ready`; errors raised during page load are lost.
 - **Network** uses Resource Timing by default (URL, timing, size, status for same-origin).
   `deep: true` adds `fetch`/XHR method and status for requests started after the hook is installed.

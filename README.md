@@ -111,8 +111,15 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 - **In-memory panel.** The sidebar guest uses a process-lifetime Chromium partition: logins,
   cookies, and localStorage disappear when the app quits. The plugin does not import browser
   profiles.
-- **Screenshots need a visible window.** If the DSH window is minimized, occluded, or hidden,
-  `browser_screenshot` returns `NOT_VISIBLE` instead of a black frame.
+- **Screenshots work while the window is hidden, but the frame can be stale.** The capture is
+  flattened over white, so page text stays readable instead of vanishing into transparent pixels.
+  When the DSH window is minimized or occluded, `browser_screenshot` returns the last painted frame
+  and marks it with a `hidden` note; a tab that has never been painted fails with `NOT_VISIBLE`.
+  Bring the window to the front for a live capture.
+- **Click and press need the on-screen tab.** Real mouse and key input only reaches the painted
+  frame, so a tab that is not the one being displayed refuses with `NOT_VISIBLE` instead of
+  silently dropping the action. Focus it first (`browser_tabs { action: "focus" }`). Snapshot,
+  type, select, scroll, upload, console, and network keep working while the window is hidden.
 - **Console** starts at `dom-ready`; errors raised during page load are lost (no preload hook).
 - **Network** is passive Resource Timing by default (URL, timing, size, same-origin status).
   `deep: true` adds fetch/XHR method and status only after the hook loads. Headers, bodies,

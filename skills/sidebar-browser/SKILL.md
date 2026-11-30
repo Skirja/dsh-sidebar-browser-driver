@@ -53,7 +53,7 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 | `browser_scroll` | read below the fold | `deltaY`, `to`, or a ref |
 | `browser_upload` | attach a file | assigns bytes in memory; never opens the OS picker |
 | `browser_wait_for` | text/selector/url appears | use this instead of sleeping |
-| `browser_screenshot` | see the page as an image | requires the DSH window visible |
+| `browser_screenshot` | see the page as an image | live frame needs the window visible; while hidden it returns the last painted frame |
 | `browser_console` | errors/warnings | capture starts at `dom-ready` |
 | `browser_network` | requests | passive list by default; `deep:true` adds method/status |
 
@@ -73,8 +73,10 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 - **SPA sessions can be in-memory.** `browser_open` with an existing `tabId` calls `loadURL`,
   which reloads the app and may log the user out. If the page is a SPA with a session, navigate
   with its own links/menu instead of `browser_open`.
-- **Screenshot needs a painted window.** If the DSH window is minimized or occluded,
-  `browser_screenshot` returns `NOT_VISIBLE`; ask the user to bring it to the front, then retry.
+- **Screenshot works while hidden, but the frame may be stale.** If the DSH window is minimized or
+  occluded, `browser_screenshot` returns the last painted frame and marks it `hidden`; a tab that
+  has never been painted fails `NOT_VISIBLE`. Bring the window to the front for a live frame.
+  Captures are flattened over white, so page text is readable instead of transparent.
 - **Network/console are partial.** Passive network has no headers or bodies; `deep:true` only sees
   `fetch`/XHR after the hook, so boot requests and images are missing. Console loses errors raised
   before `dom-ready`. Do not claim Playwright-level parity.

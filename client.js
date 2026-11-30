@@ -636,26 +636,78 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Turn a captured NativeImage into base64 PNG bytes.
+     * Turn a captured NativeImage into a PNG data URL.
      * A sandboxed renderer has no Node binary globals, so `toPNG()` throws there. The data URL is
      * a plain string and works in every context; the byte route stays as a fallback for runtimes
      * that do expose one.
      * @param {Electron.NativeImage} image - result of `capturePage()`.
-     * @returns {string} base64 PNG payload, or '' when the runtime cannot encode it.
+     * @returns {string} `data:image/png;base64,…`, or '' when the runtime cannot encode it.
      */
     function encodeCapture(image) {
       try {
         const dataUrl = image.toDataURL()
-        if (typeof dataUrl === 'string') {
-          const comma = dataUrl.indexOf(',')
-          if (comma > 0 && comma < dataUrl.length - 1) return dataUrl.slice(comma + 1)
-        }
+        if (typeof dataUrl === 'string' && dataUrl.indexOf(',') > 0) return dataUrl
       } catch { /* fall through to the byte route */ }
       try {
         const png = image.toPNG()
-        if (png !== undefined && png !== null && png.byteLength > 0) return base64Of(new Uint8Array(png))
+        if (png !== undefined && png !== null && png.byteLength > 0) return `data:image/png;base64,${base64Of(new Uint8Array(png))}`
       } catch { /* no Node binary support in this renderer */ }
       return ''
+    }
+
+    /** Decode a data URL into an <img> the client page can draw. */
+    function decodeCapture(source) {
+      return new Promise((resolve, reject) => {
+        const image = new Image()
+        image.onload = () => resolve(image)
+        image.onerror = () => reject(new Error('the capture could not be decoded'))
+        image.src = source
+      })
+    }
+
+    /**
+     * Composite the capture over white and measure how much of it is not background.
+     * Chromium returns transparent pixels instead of the page canvas when the frame was not
+     * painted (hidden or occluded window), which makes dark text invisible in the PNG. Drawing
+     * the capture on a white canvas restores the readable page; the ratio lets the caller tell a
+     * real frame from a blank one.
+     * @param {string} source - PNG data URL from `encodeCapture`.
+     * @returns {Promise<{imageBase64: string, width: number, height: number, blankRatio?: number}>}
+     */
+    async function flattenCapture(source) {
+      const bitmap = await decodeCapture(source)
+      const width = bitmap.naturalWidth || bitmap.width
+      const height = bitmap.naturalHeight || bitmap.height
+      if (width < 1 || height < 1) throw new Error('the capture has no pixels')
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const context = canvas.getContext('2d')
+      const comma = source.indexOf(',')
+      const raw = comma > 0 ? source.slice(comma + 1) : ''
+      if (context === null) return { imageBase64: raw, width, height }
+      context.fillStyle = '#ffffff'
+      context.fillRect(0, 0, width, height)
+      context.drawImage(bitmap, 0, 0)
+      let blankRatio
+      try {
+        const pixels = context.getImageData(0, 0, width, height).data
+        let sampled = 0
+        let varied = 0
+        for (let index = 0; index + 3 < pixels.length; index += 4 * 97) {
+          sampled += 1
+          if (Math.abs(pixels[index] - 255) + Math.abs(pixels[index + 1] - 255) + Math.abs(pixels[index + 2] - 255) > 24) varied += 1
+        }
+        blankRatio = sampled === 0 ? 0 : varied / sampled
+      } catch { /* sampling is best-effort */ }
+      const flattened = canvas.toDataURL('image/png')
+      const flattenedComma = flattened.indexOf(',')
+      return {
+        imageBase64: flattenedComma > 0 ? flattened.slice(flattenedComma + 1) : raw,
+        width,
+        height,
+        ...(blankRatio === undefined ? {} : { blankRatio }),
+      }
     }
 
     async function reloadAndWait(el, timeoutMs = 15_000) {
@@ -819,6 +871,11 @@ window.__ModuleLoader__.load({
     async function clickCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
+      // Real mouse input only reaches the frame Chromium is painting; on any other tab the click
+      // is silently dropped, so fail loudly instead of reporting a click that did nothing.
+      if (!isVisible(el)) {
+        throw fail('NOT_VISIBLE', 'the tab is not the one on screen; focus it with browser_tabs {action:"focus"} before clicking')
+      }
       const beforeUrl = urlOf(el)
       const target = await evalGuest(el, clickTargetFn, {
         ref: args.ref,
@@ -910,6 +967,10 @@ window.__ModuleLoader__.load({
     async function pressCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
+      // Key events go to the painted frame only; fail loudly when the tab is not on screen.
+      if (!isVisible(el)) {
+        throw fail('NOT_VISIBLE', 'the tab is not the one on screen; focus it with browser_tabs {action:"focus"} before pressing keys')
+      }
       let focused
       if (args.ref !== undefined || args.selector !== undefined) {
         const target = await evalGuest(el, focusTargetFn, {
@@ -996,57 +1057,49 @@ window.__ModuleLoader__.load({
     async function screenshotCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
-      if (!isVisible(el)) {
-        throw fail('NOT_VISIBLE', 'the browser tab is not painted right now; focus it and expand the sidebar first')
-      }
-      const visibility = document.visibilityState
-      if (visibility !== 'visible') {
-        throw fail('NOT_VISIBLE', `the DSH window is ${visibility}; bring it to the front before capturing`)
-      }
+      const hidden = document.visibilityState !== 'visible' || !isVisible(el)
       let rect = { width: 0, height: 0 }
       try { rect = el.getBoundingClientRect() } catch { /* ignore */ }
       if (rect.width < 2 || rect.height < 2) {
         throw fail('NOT_VISIBLE', `the browser frame is ${Math.round(rect.width)}x${Math.round(rect.height)} px; expand the sidebar first`)
       }
       try { el.focus() } catch { /* ignore */ }
-      await sleep(150)
+      if (!hidden) await sleep(150)
       const image = await withTimeout(
         el.capturePage(),
-        8_000,
+        hidden ? 12_000 : 8_000,
         'NOT_VISIBLE',
-        `capturePage did not answer in 8 s (window ${visibility}, frame ${Math.round(rect.width)}x${Math.round(rect.height)}); bring the DSH window to the front and keep it visible`,
+        hidden
+          ? 'capturePage did not answer while the DSH window was hidden; bring it to the front and retry'
+          : `capturePage did not answer in 8 s (frame ${Math.round(rect.width)}x${Math.round(rect.height)}); bring the DSH window to the front and keep it visible`,
       )
-      const size = image.getSize()
-      if (!size || size.width < 1 || size.height < 1) {
-        throw fail('IMAGE_FAILED', 'the capture came back empty; bring the DSH window to the front and retry')
-      }
-      const imageBase64 = encodeCapture(image)
-      if (imageBase64 === '') {
-        throw fail('IMAGE_FAILED', 'the renderer could not encode the capture; the frame may still be blank')
-      }
-      // Pixel sampling needs the raw bitmap, which a sandboxed renderer cannot allocate. The
-      // ratio is best-effort: omit it instead of reporting a misleading zero.
-      let blankRatio
+      const source = encodeCapture(image)
+      if (source === '') throw fail('IMAGE_FAILED', 'the renderer could not encode the capture; the frame may still be blank')
+      let flattened
       try {
-        const bitmap = image.toBitmap()
-        let sampled = 0
-        let varied = 0
-        for (let index = 0; index + 3 < bitmap.length; index += 4 * 97) {
-          sampled += 1
-          const blue = bitmap[index]
-          const green = bitmap[index + 1]
-          const red = bitmap[index + 2]
-          if (Math.abs(red - 255) + Math.abs(green - 255) + Math.abs(blue - 255) > 24) varied += 1
-        }
-        blankRatio = sampled === 0 ? 0 : varied / sampled
-      } catch { /* bitmap sampling is unavailable in a sandboxed renderer */ }
+        flattened = await flattenCapture(source)
+      } catch {
+        const comma = source.indexOf(',')
+        flattened = { imageBase64: comma > 0 ? source.slice(comma + 1) : source, width: 0, height: 0 }
+      }
+      const size = image.getSize()
+      const width = (size && size.width) || flattened.width
+      const height = (size && size.height) || flattened.height
+      // A capture that is essentially one uniform colour carries no page content: Chromium gave
+      // us the background instead of a painted frame.
+      if (flattened.blankRatio !== undefined && flattened.blankRatio < 0.001) {
+        throw fail('NOT_VISIBLE', hidden
+          ? 'the capture is blank while the DSH window is hidden or minimized; bring it to the front and retry (snapshot, click, type and scroll still work while hidden)'
+          : 'the capture is blank: focus the tab with browser_tabs {action:"focus"} and expand the sidebar, then retry')
+      }
       return {
         tabId,
         url: urlOf(el),
-        width: size.width,
-        height: size.height,
-        ...(blankRatio === undefined ? {} : { blankRatio }),
-        imageBase64,
+        width,
+        height,
+        hidden,
+        ...(flattened.blankRatio === undefined ? {} : { blankRatio: flattened.blankRatio }),
+        imageBase64: flattened.imageBase64,
       }
     }
 
