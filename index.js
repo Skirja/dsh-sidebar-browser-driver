@@ -24,6 +24,7 @@ export const Config = z.object({
   commandsPerTurn: z.natural().default(30),
   maxUploadBytes: z.natural().default(10 * 1024 * 1024),
   uploadRoots: z.array(String).default([]),
+  screenshotDir: z.string().default('temp'),
 })
 
 /** Validate the resolved config loudly at load, not at the first tool call. */
@@ -38,10 +39,14 @@ function resolveConfig(config) {
     commandsPerTurn: 30,
     maxUploadBytes: 10 * 1024 * 1024,
     uploadRoots: [],
+    screenshotDir: 'temp',
     ...config,
   }
   if (resolved.mode !== 'act' && resolved.mode !== 'read') {
     throw new Error('sidebar-browser-driver: mode must be "act" or "read"')
+  }
+  if (typeof resolved.screenshotDir !== 'string') {
+    throw new Error('sidebar-browser-driver: screenshotDir must be "temp", "workspace", or a path')
   }
   if (!Array.isArray(resolved.allowedHosts) || resolved.allowedHosts.some(host => typeof host !== 'string')) {
     throw new Error('sidebar-browser-driver: allowedHosts must be an array of strings')

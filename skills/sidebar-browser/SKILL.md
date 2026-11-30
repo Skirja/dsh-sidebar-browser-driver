@@ -76,7 +76,10 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 - **Screenshot works while hidden, but the frame may be stale.** If the DSH window is minimized or
   occluded, `browser_screenshot` returns the last painted frame and marks it `hidden`; a tab that
   has never been painted fails `NOT_VISIBLE`. Bring the window to the front for a live frame.
-  Captures are flattened over white, so page text is readable instead of transparent.
+  Captures are flattened over white, so page text is readable instead of transparent. PNGs go to
+  the OS temp directory by default (`screenshotDir` changes it) and also arrive as an attachment.
+- **The sidebar opens itself.** `browser_open` expands the right column and focuses its tab, and
+  clicking or capturing reveals a collapsed column, so the user sees what is being driven.
 - **Network/console are partial.** Passive network has no headers or bodies; `deep:true` only sees
   `fetch`/XHR after the hook, so boot requests and images are missing. Console loses errors raised
   before `dom-ready`. Do not claim Playwright-level parity.

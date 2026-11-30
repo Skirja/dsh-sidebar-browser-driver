@@ -66,17 +66,25 @@ window.__ModuleLoader__.load({
       if (args.ref && window.__dshRefs instanceof Map) el = window.__dshRefs.get(args.ref)
       if (!el && args.selector) el = document.querySelector(args.selector)
       if (!el || !el.isConnected) return { error: 'TARGET_NOT_FOUND' }
-      try { el.scrollIntoView({ block: 'center', inline: 'center' }) } catch { /* ignore */ }
-      const rect = el.getBoundingClientRect()
-      if (rect.width <= 0 || rect.height <= 0) return { error: 'NOT_VISIBLE' }
+      let x
+      let y
+      // Geometry is only needed for real mouse input. A collapsed panel gives every element a zero
+      // box, so the DOM fallback resolves the target without measuring it.
+      if (args.allowHidden !== true) {
+        try { el.scrollIntoView({ block: 'center', inline: 'center' }) } catch { /* ignore */ }
+        const rect = el.getBoundingClientRect()
+        if (rect.width <= 0 || rect.height <= 0) return { error: 'NOT_VISIBLE' }
+        x = Math.round(rect.left + rect.width / 2)
+        y = Math.round(rect.top + rect.height / 2)
+      }
       const label = el.closest('label')
       const fileInput = (el.tagName === 'INPUT' && el.type === 'file')
         || (label !== null && label.control !== null && label.control.type === 'file')
       const name = (el.getAttribute('aria-label') || el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 120)
       return {
         ok: true,
-        x: Math.round(rect.left + rect.width / 2),
-        y: Math.round(rect.top + rect.height / 2),
+        x,
+        y,
         tag: el.tagName.toLowerCase(),
         name,
         fileInput,
@@ -563,6 +571,58 @@ window.__ModuleLoader__.load({
       return true
     }
 
+    /** Whether the frame is on screen and has a layout box worth painting. */
+    function isPainted(el) {
+      if (!isVisible(el)) return false
+      try {
+        const rect = el.getBoundingClientRect()
+        return rect.width >= 2 && rect.height >= 2
+      } catch {
+        return false
+      }
+    }
+
+    /**
+     * Expand the right sidebar and focus the tab so its frame is laid out and painted.
+     * Real mouse/key input and `capturePage()` only reach a painted frame; a collapsed rail or a
+     * background tab silently drops both. Opening a page already reveals the panel in most DSH
+     * releases, so every step here is best-effort and the caller falls back when it stays hidden.
+     * @param {object} ctx - client context (`ctx.sidebarRight`).
+     * @param {Element} el - the panel `<webview>`.
+     * @param {string} tabId - browser tab id.
+     * @returns {Promise<boolean>} whether the frame is painted after the attempt.
+     */
+    async function ensurePainted(ctx, el, tabId) {
+      if (isPainted(el)) return true
+      try {
+        if (typeof ctx.sidebarRight.isExpanded === 'function' && ctx.sidebarRight.isExpanded() === false) {
+          ctx.sidebarRight.toggleExpanded()
+        }
+      } catch { /* isExpanded/toggleExpanded are optional across releases */ }
+      try {
+        if (typeof ctx.sidebarRight.focus === 'function') ctx.sidebarRight.focus(tabId)
+      } catch { /* focusing is best-effort */ }
+      try { el.focus() } catch { /* ignore */ }
+      const deadline = Date.now() + 3_000
+      while (Date.now() < deadline) {
+        if (isPainted(el)) return true
+        await sleep(100)
+      }
+      return isPainted(el)
+    }
+
+    /** Click through the DOM, which works even when the frame is not painted. */
+    async function domClick(el, args) {
+      return await evalGuest(el, (input) => {
+        let node = null
+        if (input.ref && window.__dshRefs instanceof Map) node = window.__dshRefs.get(input.ref)
+        if (!node && input.selector) node = document.querySelector(input.selector)
+        if (node === null) return false
+        node.click()
+        return true
+      }, { ref: args.ref, selector: args.selector })
+    }
+
     async function waitForUrl(el, timeoutMs = 10_000) {
       const deadline = Date.now() + timeoutMs
       while (Date.now() < deadline) {
@@ -766,7 +826,8 @@ window.__ModuleLoader__.load({
         const finalUrl = await waitForUrl(el, 8000)
         if (finalUrl === '' || finalUrl.startsWith('about:')) throw fail('NAVIGATION_FAILED', 'the tab did not reach a real URL')
         assertGuestPolicy(el)
-        return { tabId, url: finalUrl, title: titleOf(el), restored }
+        const revealed = await ensurePainted(ctx, el, tabId)
+        return { tabId, url: finalUrl, title: titleOf(el), restored, revealed }
       }
       const browserTabs = openTabs(ctx).filter(tab => tab.kind === 'browser' && (sessionId === undefined || tab.sessionId === sessionId))
       const maxTabs = Number(args.maxTabs) > 0 ? Number(args.maxTabs) : 4
@@ -805,7 +866,8 @@ window.__ModuleLoader__.load({
       }
       if (current === '' || current.startsWith('about:')) throw fail('NAVIGATION_FAILED', 'the tab did not reach a real URL')
       assertGuestPolicy(el)
-      return { tabId, url: current, title: titleOf(el), restored: false }
+      const revealed = await ensurePainted(ctx, el, tabId)
+      return { tabId, url: current, title: titleOf(el), restored: false, revealed }
     }
 
     async function tabsCommand(ctx, args) {
@@ -871,16 +933,15 @@ window.__ModuleLoader__.load({
     async function clickCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
-      // Real mouse input only reaches the frame Chromium is painting; on any other tab the click
-      // is silently dropped, so fail loudly instead of reporting a click that did nothing.
-      if (!isVisible(el)) {
-        throw fail('NOT_VISIBLE', 'the tab is not the one on screen; focus it with browser_tabs {action:"focus"} before clicking')
-      }
+      // Reveal the panel before measuring: a collapsed column gives every element a zero box, and
+      // the DOM fallback exists exactly for that case.
+      const painted = await ensurePainted(ctx, el, tabId)
       const beforeUrl = urlOf(el)
       const target = await evalGuest(el, clickTargetFn, {
         ref: args.ref,
         selector: args.selector,
         token: state.tokens.get(tabId),
+        allowHidden: painted !== true,
       })
       if (target?.error === 'STALE_REF') throw fail('STALE_REF', 'the page changed since the snapshot; call browser_snapshot again')
       if (target?.error !== undefined) throw fail(target.error, `cannot click: ${target.error}`)
@@ -891,20 +952,22 @@ window.__ModuleLoader__.load({
       const button = args.button === 'right' ? 'right' : args.button === 'middle' ? 'middle' : 'left'
       const modifiers = Array.isArray(args.modifiers) ? args.modifiers : []
       let method = 'input'
-      try {
-        await withTimeout(el.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
-        await withTimeout(el.sendInputEvent({ type: 'mouseDown', x: target.x, y: target.y, button, clickCount: Number(args.clickCount) || 1, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
-        await withTimeout(el.sendInputEvent({ type: 'mouseUp', x: target.x, y: target.y, button, clickCount: Number(args.clickCount) || 1, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
-      } catch {
+      // Real input only reaches a painted frame; when it stays collapsed, a DOM click is used
+      // instead of silently dropping the mouse event.
+      if (painted) {
+        try {
+          await withTimeout(el.sendInputEvent({ type: 'mouseMove', x: target.x, y: target.y, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
+          await withTimeout(el.sendInputEvent({ type: 'mouseDown', x: target.x, y: target.y, button, clickCount: Number(args.clickCount) || 1, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
+          await withTimeout(el.sendInputEvent({ type: 'mouseUp', x: target.x, y: target.y, button, clickCount: Number(args.clickCount) || 1, modifiers }), 5_000, 'TIMEOUT', 'mouse input did not settle')
+        } catch {
+          method = 'dom'
+          const clicked = await domClick(el, args)
+          if (clicked !== true) throw fail('TARGET_NOT_FOUND', 'the element could not be clicked through the DOM either; take a fresh snapshot')
+        }
+      } else {
         method = 'dom'
-        await evalGuest(el, (input) => {
-          let node = null
-          if (input.ref && window.__dshRefs instanceof Map) node = window.__dshRefs.get(input.ref)
-          if (!node && input.selector) node = document.querySelector(input.selector)
-          if (node === null) return false
-          node.click()
-          return true
-        }, { ref: args.ref, selector: args.selector })
+        const clicked = await domClick(el, args)
+        if (clicked !== true) throw fail('NOT_VISIBLE', 'the tab is not on screen and the element could not be clicked through the DOM; focus the tab and retry')
       }
       await sleep(350)
       await waitForLoad(el, 15_000)
@@ -967,9 +1030,9 @@ window.__ModuleLoader__.load({
     async function pressCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
-      // Key events go to the painted frame only; fail loudly when the tab is not on screen.
-      if (!isVisible(el)) {
-        throw fail('NOT_VISIBLE', 'the tab is not the one on screen; focus it with browser_tabs {action:"focus"} before pressing keys')
+      // Key events go to the painted frame only; reveal the panel, then fail loudly if it stayed hidden.
+      if (!(await ensurePainted(ctx, el, tabId))) {
+        throw fail('NOT_VISIBLE', 'the tab is not on screen and key input needs a painted frame; expand the sidebar and retry')
       }
       let focused
       if (args.ref !== undefined || args.selector !== undefined) {
@@ -1057,7 +1120,10 @@ window.__ModuleLoader__.load({
     async function screenshotCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
-      const hidden = document.visibilityState !== 'visible' || !isVisible(el)
+      // Reveal a collapsed sidebar so the capture has a real frame; a hidden window still yields
+      // the last painted frame, which is returned with a staleness note.
+      const painted = await ensurePainted(ctx, el, tabId)
+      const hidden = document.visibilityState !== 'visible' || !painted
       let rect = { width: 0, height: 0 }
       try { rect = el.getBoundingClientRect() } catch { /* ignore */ }
       if (rect.width < 2 || rect.height < 2) {
@@ -1085,12 +1151,12 @@ window.__ModuleLoader__.load({
       const size = image.getSize()
       const width = (size && size.width) || flattened.width
       const height = (size && size.height) || flattened.height
-      // A capture that is essentially one uniform colour carries no page content: Chromium gave
-      // us the background instead of a painted frame.
-      if (flattened.blankRatio !== undefined && flattened.blankRatio < 0.001) {
-        throw fail('NOT_VISIBLE', hidden
-          ? 'the capture is blank while the DSH window is hidden or minimized; bring it to the front and retry (snapshot, click, type and scroll still work while hidden)'
-          : 'the capture is blank: focus the tab with browser_tabs {action:"focus"} and expand the sidebar, then retry')
+      // A capture that is essentially one uniform colour carries no page content. While the window
+      // is hidden that means Chromium handed back the background; a visible window can legitimately
+      // show a blank page, so it is returned with a `blank` flag instead of failing.
+      const blank = flattened.blankRatio !== undefined && flattened.blankRatio < 0.001
+      if (blank && hidden) {
+        throw fail('NOT_VISIBLE', 'the capture is blank while the DSH window is hidden or minimized; bring it to the front and retry (snapshot, click, type and scroll still work while hidden)')
       }
       return {
         tabId,
@@ -1099,6 +1165,7 @@ window.__ModuleLoader__.load({
         height,
         hidden,
         ...(flattened.blankRatio === undefined ? {} : { blankRatio: flattened.blankRatio }),
+        ...(blank ? { blank: true } : {}),
         imageBase64: flattened.imageBase64,
       }
     }

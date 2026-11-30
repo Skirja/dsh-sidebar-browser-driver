@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
-/** Slice one `function`/`async function` body out of the source by its name and the next marker. */
+/** Slice one function body out of the source by its opening marker and the next marker. */
 function body(startMarker, endMarker) {
   const start = source.indexOf(startMarker)
   assert.notEqual(start, -1, `missing: ${startMarker}`)
@@ -48,15 +48,16 @@ test('captures are flattened over white so dark text stays readable', () => {
   assert.match(flatten, /getImageData/, 'flattenCapture must sample pixels for the blank ratio')
 })
 
-test('the screenshot handler no longer calls the byte-returning API first', () => {
+test('the screenshot handler delegates encoding and flattening', () => {
   const screenshot = body('async function screenshotCommand', 'async function consoleCommand')
-  assert.doesNotMatch(screenshot, /image\.toPNG\s*\(/, 'screenshotCommand must delegate encoding to encodeCapture')
+  assert.doesNotMatch(screenshot, /image\.toPNG\s*\(/, 'screenshotCommand must not call toPNG directly')
   assert.match(screenshot, /encodeCapture\s*\(image\)/, 'screenshotCommand must use encodeCapture')
   assert.match(screenshot, /flattenCapture\s*\(/, 'screenshotCommand must flatten the capture')
 })
 
-test('screenshot tries the capture even while the window reports hidden', () => {
+test('screenshot reveals the panel but still attempts a hidden capture', () => {
   const screenshot = body('async function screenshotCommand', 'async function consoleCommand')
+  assert.match(screenshot, /ensurePainted\s*\(/, 'screenshotCommand must try to reveal the panel first')
   assert.doesNotMatch(
     screenshot,
     /visibilityState\s*!==\s*'visible'[\s\S]{0,120}throw/,
@@ -65,9 +66,26 @@ test('screenshot tries the capture even while the window reports hidden', () => 
   assert.match(screenshot, /capturePage\s*\(/, 'screenshotCommand must still call capturePage')
 })
 
-test('click and press refuse a tab that is not painted instead of silently doing nothing', () => {
-  for (const [start, end] of [['async function clickCommand', 'async function typeCommand'], ['async function pressCommand', 'async function scrollCommand']]) {
-    const command = body(start, end)
-    assert.match(command, /if \(!isVisible\(el\)\) \{\s*throw fail\('NOT_VISIBLE'/, `${start} must fail NOT_VISIBLE when the frame is not painted`)
-  }
+test('click reveals the panel before measuring and falls back to a DOM click', () => {
+  const click = body('async function clickCommand', 'async function typeCommand')
+  const revealAt = click.indexOf('ensurePainted(ctx, el, tabId)')
+  const targetAt = click.indexOf('clickTargetFn')
+  assert.notEqual(revealAt, -1, 'clickCommand must try to reveal the panel')
+  assert.ok(targetAt !== -1 && revealAt < targetAt, 'clickCommand must reveal before measuring the target')
+  assert.match(click, /allowHidden:\s*painted !== true/, 'clickCommand must resolve without geometry when unpainted')
+  assert.match(click, /domClick\s*\(el, args\)/, 'clickCommand must fall back to a DOM click')
+  assert.match(click, /method = 'dom'/, 'clickCommand must report the DOM route')
+})
+
+test('press reveals the panel and fails clearly when it stays hidden', () => {
+  const press = body('async function pressCommand', 'async function scrollCommand')
+  assert.match(press, /ensurePainted\s*\(ctx, el, tabId\)/, 'pressCommand must try to reveal the panel')
+  assert.match(press, /throw fail\('NOT_VISIBLE'/, 'pressCommand must fail when the frame stays unpainted')
+})
+
+test('opening a page reveals the sidebar panel in both branches', () => {
+  const open = body('async function openCommand', 'async function tabsCommand')
+  const calls = open.match(/ensurePainted\s*\(/g) ?? []
+  assert.ok(calls.length >= 2, 'openCommand must reveal the panel for an existing tab and a new tab')
+  assert.match(open, /revealed/, 'openCommand must report whether the panel was revealed')
 })

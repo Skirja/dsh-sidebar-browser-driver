@@ -88,6 +88,7 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 | `commandsPerTurn` | `30` | Per-minute command budget (token bucket). |
 | `maxUploadBytes` | `10485760` | One upload, in bytes. |
 | `uploadRoots` | `[]` | Extra allowed directories; the Session workspace is always allowed. |
+| `screenshotDir` | `temp` | Where PNGs are written: `temp` (the OS temp directory, one file per Session and tab), `workspace`, or a path (`~` expands; a relative path resolves against the Session workspace). The image also arrives as a DSH attachment, so the model never depends on the file. |
 | `pollWaitMs` | `20000` | Long-poll hold time. |
 
 ## Security model
@@ -111,11 +112,15 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 - **In-memory panel.** The sidebar guest uses a process-lifetime Chromium partition: logins,
   cookies, and localStorage disappear when the app quits. The plugin does not import browser
   profiles.
-- **Screenshots work while the window is hidden, but the frame can be stale.** The capture is
-  flattened over white, so page text stays readable instead of vanishing into transparent pixels.
-  When the DSH window is minimized or occluded, `browser_screenshot` returns the last painted frame
-  and marks it with a `hidden` note; a tab that has never been painted fails with `NOT_VISIBLE`.
-  Bring the window to the front for a live capture.
+- **Screenshots land in the OS temp directory by default** (`screenshotDir: "temp"`), one stable
+  file per Session and tab, and every capture is also sent to the model as a DSH attachment. The
+  capture is flattened over white, so page text stays readable instead of vanishing into
+  transparent pixels. When the DSH window is minimized or occluded, `browser_screenshot` returns
+  the last painted frame and marks it with a `hidden` note; a tab that has never been painted
+  fails with `NOT_VISIBLE`. Bring the window to the front for a live capture.
+- **The sidebar opens itself.** `browser_open` expands the right column and focuses the new tab, so
+  the user sees what the agent drives without touching the UI; `browser_screenshot` and clicking
+  also reveal a collapsed column they find.
 - **Click and press need the on-screen tab.** Real mouse and key input only reaches the painted
   frame, so a tab that is not the one being displayed refuses with `NOT_VISIBLE` instead of
   silently dropping the action. Focus it first (`browser_tabs { action: "focus" }`). Snapshot,

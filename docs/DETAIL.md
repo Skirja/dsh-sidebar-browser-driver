@@ -56,6 +56,7 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 | `commandTimeoutMs` | `30000` | per-command deadline |
 | `maxUploadBytes` | `10485760` | one upload, in bytes |
 | `uploadRoots` | `[]` | extra allowed directories; the session workspace is always allowed |
+| `screenshotDir` | `temp` | `temp` (OS temp directory), `workspace`, or a path; one file per session and tab, also returned as an attachment |
 
 Data leaves your machine: snapshots send page text to the model provider. Never point this plugin
 at a page whose content you would not share with the provider.
