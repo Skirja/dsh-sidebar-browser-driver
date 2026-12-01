@@ -27,9 +27,14 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 
 - **No persistence.** The panel's partition is in-memory, so cookies and logins disappear when the
   app quits. There is no import from Chrome/Edge.
-- **Screenshots** are flattened over white, so text stays readable. While the DSH window is hidden
-  or minimized the capture is the last painted frame, flagged as stale; a never-painted tab fails
-  with `NOT_VISIBLE`. Bring the window forward for a live frame.
+- **Screenshots** are flattened over white, so text stays readable. The capture is bounded: a
+  `requestAnimationFrame` probe decides whether the page is painting, then `capturePage` gets 4 s
+  (painting) or 2.5 s (not painting), so a minimized or occluded window fails in seconds with
+  `NOT_VISIBLE` instead of hanging. A hidden window that still answers keeps the last painted frame,
+  flagged as stale; a never-painted tab fails with `NOT_VISIBLE`. Bring the window forward for a
+  live frame, or use `browser_snapshot` when only text and refs matter.
+- **A failed navigation is not a policy refusal.** Chromium's `chrome-error:` surface (DNS, TLS,
+  offline) reports `NAVIGATION_FAILED` with the net error and a hint, and the tab is left open.
 - **Click and press** need the on-screen tab: other tabs refuse with `NOT_VISIBLE` rather than
   silently dropping input. Snapshot, type, select, scroll, upload, console, and network keep
   working while the window is hidden.
@@ -49,7 +54,7 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 
 | Key | Default | Meaning |
 |---|---|---|
-| `allowedHosts` | `[]` (patch: `example.com`) | hostnames; `*.example.com` matches subdomains; `*` allows every host |
+| `allowedHosts` | `[]` (patch: `example.com`) | hostnames; `*.example.com` matches subdomains; `*` allows every host. Volatile: an edit applies to the next command without a plugin restart |
 | `mode` | `act` | `read` registers only read tools |
 | `maxSnapshotChars` | `8000` | snapshot outline cap |
 | `maxTabs` | `4` | managed browser tabs per session |

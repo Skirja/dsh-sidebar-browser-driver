@@ -20,6 +20,9 @@ window.__ModuleLoader__.load({
     /* ------------------------------------------------------------------ */
 
     function snapshotFn(options) {
+      if (location.protocol === 'chrome-error:' || location.href.startsWith('about:neterror') || location.href.startsWith('chrome://network-error')) {
+        return { error: 'LOAD_FAILED', url: location.href, title: document.title }
+      }
       const scope = options.selector ? document.querySelector(options.selector) : document
       if (!scope) return { error: 'TARGET_NOT_FOUND' }
       const maxText = options.maxText || 4000
@@ -379,6 +382,8 @@ window.__ModuleLoader__.load({
       tokens: new Map(),
       deepTabs: new Set(),
       allowedHosts: undefined,
+      /** Last main-frame load failure per tab, cleared when a new navigation starts. */
+      failures: new Map(),
     }
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -418,6 +423,12 @@ window.__ModuleLoader__.load({
       } catch {
         return undefined
       }
+    }
+
+    /** One session id as a short label for a failure message. */
+    function shortSession(id) {
+      if (typeof id !== 'string' || id === '') return 'unknown'
+      return id.length > 16 ? `${id.slice(0, 16)}…` : id
     }
 
     function openTabs(ctx) {
@@ -511,16 +522,62 @@ window.__ModuleLoader__.load({
       return false
     }
 
+    /** Chromium's own error surfaces are a load failure, not a page outside the allowlist. */
+    function isBrowserErrorUrl(url) {
+      return typeof url === 'string' && (url.startsWith('chrome-error:')
+        || url.startsWith('about:neterror')
+        || url.startsWith('chrome://network-error'))
+    }
+
+    /** Human hint for one Chromium net error code. */
+    const LOAD_FAILURE_HINTS = {
+      '-105': 'the host name did not resolve in DNS',
+      '-137': 'the host name did not resolve in DNS',
+      '-106': 'the machine is offline',
+      '-102': 'the connection was refused',
+      '-109': 'the address is unreachable',
+      '-7': 'the request timed out',
+      '-118': 'the connection timed out',
+      '-21': 'the network connection changed',
+      '-107': 'the TLS handshake failed',
+      '-202': 'the certificate is not trusted',
+      '-200': 'the certificate is invalid',
+      '-501': 'the certificate authority is not trusted',
+      '-20': 'the request was blocked',
+    }
+
+    /** Explain one recorded main-frame failure. */
+    function describeFailure(failure) {
+      const target = typeof failure?.url === 'string' && failure.url !== '' ? failure.url : 'the address'
+      const detail = typeof failure?.errorDescription === 'string' && failure.errorDescription !== ''
+        ? ` (${failure.errorDescription})`
+        : ''
+      const hint = LOAD_FAILURE_HINTS[String(failure?.errorCode)] ?? ''
+      return `the page did not load: ${target}${detail}${hint === '' ? '' : ` — ${hint}`}`
+    }
+
+    /** Refuse before reading a tab whose last main-frame navigation failed. */
+    function assertLoaded(tabId) {
+      const failure = state.failures.get(tabId)
+      if (failure === undefined) return
+      throw fail('NAVIGATION_FAILED', `${describeFailure(failure)}; fix the address or the connection and retry — the tab was left open`)
+    }
+
     /** Refuse any read or mutation while the guest sits outside allowedHosts. */
-    function assertGuestPolicy(el) {
-      if (!Array.isArray(state.allowedHosts)) return
+    function assertGuestPolicy(el, tabId) {
       const current = urlOf(el)
-      if (current === '' || current.startsWith('about:')) return
+      if (current === '') return
+      if (isBrowserErrorUrl(current)) {
+        const failure = tabId === undefined ? undefined : state.failures.get(tabId)
+        throw fail('NAVIGATION_FAILED', `${describeFailure(failure ?? { url: current })}; fix the address or the connection and retry — the tab was left open`)
+      }
+      if (current.startsWith('about:')) return
+      if (!Array.isArray(state.allowedHosts)) return
       let hostname
       try {
         hostname = new URL(current).hostname
       } catch {
-        throw fail('POLICY_DENIED', `the tab is on an unparsable URL: ${current}`)
+        throw fail('NAVIGATION_FAILED', `the tab is on an unparsable URL: ${current}`)
       }
       if (!hostAllowed(hostname, state.allowedHosts)) {
         throw fail('POLICY_DENIED', `the tab is on ${hostname}, outside allowedHosts`)
@@ -558,7 +615,8 @@ window.__ModuleLoader__.load({
       watchGuest(el, id)
       await waitForReady(el)
       await waitForLoad(el)
-      assertGuestPolicy(el)
+      assertLoaded(id)
+      assertGuestPolicy(el, id)
       return { el, tabId: id }
     }
 
@@ -669,6 +727,21 @@ window.__ModuleLoader__.load({
     function watchGuest(el, tabId) {
       if (el.__dshWatched === true) return
       el.__dshWatched = true
+      // A failed main-frame navigation is recorded rather than swallowed: without it the only
+      // symptom is Chromium's error page, which used to be misreported as a policy violation.
+      el.addEventListener('did-fail-load', (event) => {
+        if (event.isMainFrame !== true || event.errorCode === -3) return
+        state.failures.set(tabId, {
+          errorCode: event.errorCode,
+          errorDescription: event.errorDescription,
+          url: typeof event.validatedURL === 'string' && event.validatedURL !== '' ? event.validatedURL : urlOf(el),
+          at: Date.now(),
+        })
+      })
+      el.addEventListener('did-start-navigation', (event) => {
+        if (event.isMainFrame === true) state.failures.delete(tabId)
+      })
+      el.addEventListener('did-navigate', () => { state.failures.delete(tabId) })
       const install = () => { void installHooks(el, tabId) }
       el.addEventListener('dom-ready', install)
       try {
@@ -824,8 +897,9 @@ window.__ModuleLoader__.load({
           restored = current === '' || current.startsWith('about:')
         }
         const finalUrl = await waitForUrl(el, 8000)
+        assertLoaded(tabId)
         if (finalUrl === '' || finalUrl.startsWith('about:')) throw fail('NAVIGATION_FAILED', 'the tab did not reach a real URL')
-        assertGuestPolicy(el)
+        assertGuestPolicy(el, tabId)
         const revealed = await ensurePainted(ctx, el, tabId)
         return { tabId, url: finalUrl, title: titleOf(el), restored, revealed }
       }
@@ -865,7 +939,8 @@ window.__ModuleLoader__.load({
         current = await waitForUrl(el, 8000)
       }
       if (current === '' || current.startsWith('about:')) throw fail('NAVIGATION_FAILED', 'the tab did not reach a real URL')
-      assertGuestPolicy(el)
+      assertLoaded(tabId)
+      assertGuestPolicy(el, tabId)
       const revealed = await ensurePainted(ctx, el, tabId)
       return { tabId, url: current, title: titleOf(el), restored: false, revealed }
     }
@@ -925,6 +1000,10 @@ window.__ModuleLoader__.load({
         selector: args.selector,
         maxText: Math.min(Number(args.maxChars) || 4000, 4000),
       })
+      if (value?.error === 'LOAD_FAILED') {
+        const failure = state.failures.get(tabId)
+        throw fail('NAVIGATION_FAILED', `${describeFailure(failure ?? { url: value.url })}; fix the address or the connection and retry — the tab was left open`)
+      }
       if (value?.error === 'TARGET_NOT_FOUND') throw fail('TARGET_NOT_FOUND', `no element matches "${args.selector}"`)
       state.tokens.set(tabId, value.stateToken)
       return { tabId, ...value }
@@ -1117,6 +1196,30 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Whether the guest is producing frames right now.
+     * `document.visibilityState` is only the renderer's belief: a window that is covered, on another
+     * virtual desktop, or minimized with throttling disabled can still report "visible" while the
+     * compositor draws nothing. A requestAnimationFrame round-trip is the truthful signal, because
+     * Chromium stops scheduling animation frames for a page it does not paint.
+     * @param {Element} el - the panel `<webview>`.
+     * @returns {Promise<boolean>}
+     */
+    async function guestPainting(el) {
+      const probe = `new Promise((resolve) => {
+        if (document.visibilityState === 'hidden') { resolve(false); return }
+        let settled = false
+        const finish = (value) => { if (!settled) { settled = true; resolve(value) } }
+        try { requestAnimationFrame(() => finish(true)) } catch { finish(false) }
+        setTimeout(() => finish(false), 600)
+      })`
+      try {
+        return (await withTimeout(el.executeJavaScript(probe, true), 1_500, 'NOT_VISIBLE', 'the paint probe did not answer')) === true
+      } catch {
+        return false
+      }
+    }
+
     async function screenshotCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
@@ -1131,13 +1234,16 @@ window.__ModuleLoader__.load({
       }
       try { el.focus() } catch { /* ignore */ }
       if (!hidden) await sleep(150)
+      // Chromium resolves `capturePage` from a compositor surface it may simply never produce for a
+      // page it is not painting, and Electron does not time that out. Bound it hard (and shorter
+      // when the page is known not to paint) instead of hanging for 8-12 s.
+      const painting = await guestPainting(el)
+      const budgetMs = painting ? 4_000 : 2_500
       const image = await withTimeout(
         el.capturePage(),
-        hidden ? 12_000 : 8_000,
+        budgetMs,
         'NOT_VISIBLE',
-        hidden
-          ? 'capturePage did not answer while the DSH window was hidden; bring it to the front and retry'
-          : `capturePage did not answer in 8 s (frame ${Math.round(rect.width)}x${Math.round(rect.height)}); bring the DSH window to the front and keep it visible`,
+        `capturePage did not answer in ${Math.round(budgetMs / 1000)} s (frame ${Math.round(rect.width)}x${Math.round(rect.height)}${painting ? '' : '; the page is not painting, so the window is hidden, minimized, or covered'}). Bring the DSH window to the front and keep it visible, or use browser_snapshot for text and refs`,
       )
       const source = encodeCapture(image)
       if (source === '') throw fail('IMAGE_FAILED', 'the renderer could not encode the capture; the frame may still be blank')
@@ -1224,8 +1330,12 @@ window.__ModuleLoader__.load({
       }
       const mounted = mountedSession(ctx)
       if (typeof command.sessionId === 'string' && command.sessionId !== '') {
-        if (mounted === undefined) throw fail('SESSION_MISMATCH', 'no session is on screen; open the session that owns these tabs')
-        if (command.sessionId !== mounted) throw fail('SESSION_MISMATCH', 'the calling session is not the one on screen; switch back to it')
+        if (mounted === undefined) {
+          throw fail('SESSION_MISMATCH', `no session is on screen in DSH Desktop, so the sidebar has no surface for ${shortSession(command.sessionId)}; select that session in the desktop window and retry`)
+        }
+        if (command.sessionId !== mounted) {
+          throw fail('SESSION_MISMATCH', `this session (${shortSession(command.sessionId)}) is not the one on screen (${shortSession(mounted)}), and a sidebar tab only exists for the session on screen; switch the DSH Desktop window to this session and retry`)
+        }
       }
       switch (command.tool) {
         case 'open': return await openCommand(ctx, command.args)

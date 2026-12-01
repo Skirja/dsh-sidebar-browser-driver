@@ -15,7 +15,10 @@ export const inject = ['tools', 'connection']
 
 /** Plugin config; schemastery fills every default. */
 export const Config = z.object({
-  allowedHosts: z.array(String).default([]),
+  // Volatile: an allowlist edit must reach a running plugin. An ordinary field restarts the
+  // plugin, which unregisters every tool for a moment — the "unknown tool" gap callers see when
+  // they add a host mid-turn. A volatile field is committed into the live reference instead.
+  allowedHosts: z.array(String).default([]).volatile(),
   mode: z.string().default('act'),
   pollWaitMs: z.natural().default(20_000),
   commandTimeoutMs: z.natural().default(30_000),
@@ -27,10 +30,33 @@ export const Config = z.object({
   screenshotDir: z.string().default('temp'),
 })
 
+/** Whether a parsed config value is a volatile reference (`config.field.get()`). */
+function isVolatile(value) {
+  return typeof value === 'object' && value !== null && typeof value.get === 'function'
+}
+
+/**
+ * Validate one allowlist snapshot: every entry must be a string.
+ * @param {unknown} value - candidate list.
+ * @returns {string[]}
+ */
+function hostList(value) {
+  if (!Array.isArray(value) || value.some(host => typeof host !== 'string')) {
+    throw new Error('sidebar-browser-driver: allowedHosts must be an array of strings')
+  }
+  return value
+}
+
 /** Validate the resolved config loudly at load, not at the first tool call. */
 function resolveConfig(config) {
+  // Read the allowlist through its reference so an edited host list applies to the next command.
+  const allowedHosts = isVolatile(config.allowedHosts)
+    ? () => hostList(config.allowedHosts.get() ?? [])
+    : () => hostList(config.allowedHosts ?? [])
+  allowedHosts()
+  const { allowedHosts: _reference, ...rest } = config
   const resolved = {
-    allowedHosts: [],
+    allowedHosts,
     mode: 'act',
     pollWaitMs: 20_000,
     commandTimeoutMs: 30_000,
@@ -40,16 +66,13 @@ function resolveConfig(config) {
     maxUploadBytes: 10 * 1024 * 1024,
     uploadRoots: [],
     screenshotDir: 'temp',
-    ...config,
+    ...rest,
   }
   if (resolved.mode !== 'act' && resolved.mode !== 'read') {
     throw new Error('sidebar-browser-driver: mode must be "act" or "read"')
   }
   if (typeof resolved.screenshotDir !== 'string') {
     throw new Error('sidebar-browser-driver: screenshotDir must be "temp", "workspace", or a path')
-  }
-  if (!Array.isArray(resolved.allowedHosts) || resolved.allowedHosts.some(host => typeof host !== 'string')) {
-    throw new Error('sidebar-browser-driver: allowedHosts must be an array of strings')
   }
   if (!Array.isArray(resolved.uploadRoots) || resolved.uploadRoots.some(root => typeof root !== 'string')) {
     throw new Error('sidebar-browser-driver: uploadRoots must be an array of strings')

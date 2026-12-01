@@ -131,3 +131,26 @@ test('upload roots are case-sensitive outside Windows', () => {
   assert.equal(insideRoots('/home/me/WORK/a.txt', ['/home/me/work'], false), false)
   assert.equal(insideRoots('C:/Users/Me/Work/a.txt', ['C:/Users/me/work'], true), true)
 })
+
+test('a live allowlist reader applies an edit to the next command', async () => {
+  let hosts = ['example.com']
+  const core = makeCore({ allowedHosts: () => hosts })
+  core.hello({ clientId: 'w1', epoch: 1, sessionId: 's1' })
+
+  const firstPoll = core.poll({ clientId: 'w1', epoch: 1, sessionId: 's1' })
+  const firstCommand = core.enqueue({ tool: 'snapshot', args: {}, sessionId: 's1' })
+  firstCommand.catch(() => {})
+  const first = await firstPoll
+  assert.deepEqual(first.command.policy, { allowedHosts: ['example.com'] })
+  core.result({ clientId: 'w1', epoch: 1, commandId: first.command.commandId, ok: true, value: {} })
+  await firstCommand
+
+  hosts = ['example.com', 'added.test']
+  const secondPoll = core.poll({ clientId: 'w1', epoch: 1, sessionId: 's1' })
+  const secondCommand = core.enqueue({ tool: 'snapshot', args: {}, sessionId: 's1' })
+  secondCommand.catch(() => {})
+  const second = await secondPoll
+  assert.deepEqual(second.command.policy, { allowedHosts: ['example.com', 'added.test'] })
+  core.result({ clientId: 'w1', epoch: 1, commandId: second.command.commandId, ok: true, value: {} })
+  await secondCommand
+})

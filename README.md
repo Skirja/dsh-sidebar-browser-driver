@@ -80,7 +80,7 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 
 | Key | Default | Meaning |
 |---|---|---|
-| `allowedHosts` | `[]` in the schema; `["example.com"]` in the shipped patch | Hosts the agent may open. Exact host, `*.example.com` (subdomains + apex), or `*`. |
+| `allowedHosts` | `[]` in the schema; `["example.com"]` in the shipped patch | Hosts the agent may open. Exact host, `*.example.com` (subdomains + apex), or `*`. The field is volatile: an edit applies to the next command without restarting the plugin. |
 | `mode` | `act` | `read` registers only the read tools. |
 | `maxTabs` | `4` | Managed browser tabs per Session. |
 | `maxSnapshotChars` | `8000` | Snapshot outline cap. |
@@ -95,7 +95,10 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 
 - **Deny by default.** `allowedHosts` is the boundary. It is re-checked on every command, not only
   on open; a page that redirects outside the list is refused (`POLICY_DENIED`). Redirects, clicks,
-  and SPA URL changes are all covered by the same check.
+  and SPA URL changes are all covered by the same check. A page that never reached the site —
+  Chromium's `chrome-error:` surface after a DNS, TLS, or offline failure — is reported as
+  `NAVIGATION_FAILED` instead, so a broken address is not mistaken for a policy refusal. A refusal
+  leaves the tab open; later reads re-check the guest and refuse again.
 - **Upload roots.** Files are read only from the workspace and `uploadRoots`; credential-like names
   (`.ssh`, `.env`, `*.pem`, `id_rsa*`, browser profile files) are refused.
 - **No credentials.** The plugin never reads cookies or localStorage, and the agent should not type
@@ -115,9 +118,12 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 - **Screenshots land in the OS temp directory by default** (`screenshotDir: "temp"`), one stable
   file per Session and tab, and every capture is also sent to the model as a DSH attachment. The
   capture is flattened over white, so page text stays readable instead of vanishing into
-  transparent pixels. When the DSH window is minimized or occluded, `browser_screenshot` returns
-  the last painted frame and marks it with a `hidden` note; a tab that has never been painted
-  fails with `NOT_VISIBLE`. Bring the window to the front for a live capture.
+  transparent pixels. Before capturing, the plugin asks the page whether it is producing frames
+  (a `requestAnimationFrame` round-trip) and bounds `capturePage` to 4 s while painting, 2.5 s when
+  it is not, so a minimized or occluded window fails in seconds with `NOT_VISIBLE` instead of
+  hanging. A capture that still succeeds while hidden keeps the last painted frame and a `hidden`
+  note; a tab that has never painted fails. Bring the window to the front for a live capture, or
+  use `browser_snapshot` when only the text matters.
 - **The sidebar opens itself.** `browser_open` expands the right column and focuses the new tab, so
   the user sees what the agent drives without touching the UI; `browser_screenshot` and clicking
   also reveal a collapsed column they find.
@@ -142,9 +148,10 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 
 ## Error codes
 
-`NO_CLIENT`, `UNSUPPORTED_HOST`, `SESSION_MISMATCH`, `NO_WEBVIEW`, `TARGET_NOT_FOUND`, `STALE_REF`,
-`NOT_VISIBLE`, `TIMEOUT`, `POLICY_DENIED`, `UPLOAD_FAILED`, `UPLOAD_TOO_LARGE`,
-`UPLOAD_TARGET_UNSUPPORTED`, `INVALID_VALUE`, `RATE_LIMITED`, `BUSY`, `IMAGE_FAILED`.
+`NO_CLIENT`, `UNSUPPORTED_HOST`, `SESSION_MISMATCH`, `NO_WEBVIEW`, `NAVIGATION_FAILED`,
+`TARGET_NOT_FOUND`, `STALE_REF`, `NOT_VISIBLE`, `TIMEOUT`, `POLICY_DENIED`, `UPLOAD_FAILED`,
+`UPLOAD_TOO_LARGE`, `UPLOAD_TARGET_UNSUPPORTED`, `INVALID_VALUE`, `RATE_LIMITED`, `BUSY`,
+`IMAGE_FAILED`.
 
 Every failure keeps a stable code so the agent can decide what to do next; a hang is bounded by the
 command deadline.

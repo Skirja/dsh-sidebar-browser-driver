@@ -14,9 +14,10 @@ This is not a separate headless browser: a page that is not in the sidebar canno
 1. Desktop only. In Web mode, or with no sidebar browser tab, the tools fail with
    `UNSUPPORTED_HOST` / `NO_WEBVIEW`.
 2. The site's host must be in the plugin's `allowedHosts`; otherwise every navigation and
-   read returns `POLICY_DENIED`. Do not try to work around it; ask the user to add the host.
+   read returns `POLICY_DENIED`. Do not try to work around it; ask the user to add the host. An
+   edit applies to the next command without a plugin restart.
 3. The calling session must be the one on screen. A subagent, or a session the user switched
-   away from, gets `SESSION_MISMATCH`.
+   away from, gets `SESSION_MISMATCH`; a sidebar tab only exists for the session on screen.
 4. `browser_tabs({action:"list"})` first. Use `browser_open` for a new tab, or
    `browser_tabs({action:"focus",tabId})` for an existing one.
 
@@ -73,11 +74,14 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 - **SPA sessions can be in-memory.** `browser_open` with an existing `tabId` calls `loadURL`,
   which reloads the app and may log the user out. If the page is a SPA with a session, navigate
   with its own links/menu instead of `browser_open`.
-- **Screenshot works while hidden, but the frame may be stale.** If the DSH window is minimized or
-  occluded, `browser_screenshot` returns the last painted frame and marks it `hidden`; a tab that
-  has never been painted fails `NOT_VISIBLE`. Bring the window to the front for a live frame.
-  Captures are flattened over white, so page text is readable instead of transparent. PNGs go to
-  the OS temp directory by default (`screenshotDir` changes it) and also arrive as an attachment.
+- **Screenshot works while hidden, but the frame may be stale.** The plugin probes whether the page
+  is painting before it captures, and bounds the capture to a few seconds, so an occluded or
+  minimized window fails fast with `NOT_VISIBLE` instead of hanging; when a capture does answer
+  while hidden it is the last painted frame and is marked `hidden`. A tab that has never painted
+  fails `NOT_VISIBLE`. Bring the window to the front for a live frame, or use `browser_snapshot`
+  when only text and refs matter. Captures are flattened over white, so page text is readable
+  instead of transparent. PNGs go to the OS temp directory by default (`screenshotDir` changes it)
+  and also arrive as an attachment.
 - **The sidebar opens itself.** `browser_open` expands the right column and focuses its tab, and
   clicking or capturing reveals a collapsed column, so the user sees what is being driven.
 - **Network/console are partial.** Passive network has no headers or bodies; `deep:true` only sees
@@ -97,11 +101,12 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 |---|---|---|
 | `NO_CLIENT` | no sidebar page is connected | open DSH Desktop and a sidebar browser tab |
 | `UNSUPPORTED_HOST` | not Desktop | use the user's own browser |
-| `SESSION_MISMATCH` | calling session is not on screen | switch back to it |
+| `SESSION_MISMATCH` | calling session is not on screen | switch the desktop window to this session; a tab only exists for the session on screen |
 | `NO_WEBVIEW` | tab exists but has no frame | `browser_tabs focus` the tab, then retry |
+| `NAVIGATION_FAILED` | the page never loaded (DNS, TLS, offline, blocked) | fix the address or connection; the tab stayed open with the net error in the message |
 | `TARGET_NOT_FOUND` | ref/selector gone | fresh `browser_snapshot` |
 | `STALE_REF` | snapshot token changed | fresh `browser_snapshot` |
-| `NOT_VISIBLE` | tab/window not painted | focus the tab; bring the window forward |
+| `NOT_VISIBLE` | tab/window not painted | focus the tab; bring the window forward, or use `browser_snapshot` |
 | `TIMEOUT` | deadline exceeded | snapshot and check the page state before retrying |
 | `POLICY_DENIED` | host or action refused | report it; do not bypass |
 | `UPLOAD_FAILED` / `UPLOAD_TOO_LARGE` / `UPLOAD_TARGET_UNSUPPORTED` | file unreadable / over cap / no input | check path, size, and `via` |
