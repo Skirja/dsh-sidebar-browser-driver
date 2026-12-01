@@ -108,7 +108,7 @@ test('each command carries the allowlist policy', async () => {
   const command = core.enqueue({ tool: 'snapshot', args: {}, sessionId: 's1' })
   command.catch(() => {})
   const message = await pending
-  assert.deepEqual(message.command.policy, { allowedHosts: ['example.com'] })
+  assert.deepEqual(message.command.policy, { allowedHosts: ['example.com'], screenshotKeepAwake: true })
   core.result({ clientId: 'w1', epoch: 1, commandId: message.command.commandId, ok: true, value: {} })
   assert.deepEqual(await command, {})
 })
@@ -141,7 +141,7 @@ test('a live allowlist reader applies an edit to the next command', async () => 
   const firstCommand = core.enqueue({ tool: 'snapshot', args: {}, sessionId: 's1' })
   firstCommand.catch(() => {})
   const first = await firstPoll
-  assert.deepEqual(first.command.policy, { allowedHosts: ['example.com'] })
+  assert.deepEqual(first.command.policy, { allowedHosts: ['example.com'], screenshotKeepAwake: true })
   core.result({ clientId: 'w1', epoch: 1, commandId: first.command.commandId, ok: true, value: {} })
   await firstCommand
 
@@ -150,7 +150,7 @@ test('a live allowlist reader applies an edit to the next command', async () => 
   const secondCommand = core.enqueue({ tool: 'snapshot', args: {}, sessionId: 's1' })
   secondCommand.catch(() => {})
   const second = await secondPoll
-  assert.deepEqual(second.command.policy, { allowedHosts: ['example.com', 'added.test'] })
+  assert.deepEqual(second.command.policy, { allowedHosts: ['example.com', 'added.test'], screenshotKeepAwake: true })
   core.result({ clientId: 'w1', epoch: 1, commandId: second.command.commandId, ok: true, value: {} })
   await secondCommand
 })

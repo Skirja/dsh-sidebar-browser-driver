@@ -384,6 +384,9 @@ window.__ModuleLoader__.load({
       allowedHosts: undefined,
       /** Last main-frame load failure per tab, cleared when a new navigation starts. */
       failures: new Map(),
+      /** Hidden guest that keeps the window composing while minimized (see ensureKeepAwake). */
+      keepAwake: null,
+      screenshotKeepAwake: true,
     }
 
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -1220,9 +1223,55 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Keep the window composing while it is minimized, occluded, or on another virtual desktop.
+     *
+     * Chromium stops producing frames for a window nobody can see, and `capturePage()` reads the
+     * compositor surface, so a hidden window has nothing to copy and the promise never settles.
+     * Electron draws and swaps frames for the whole window as soon as one of its guests disables
+     * background throttling, so a hidden 2x2 guest is enough to keep the sidebar's surface alive.
+     * It deliberately carries no `data-sidebar-browser-frame` marker: it is not a browser tab and
+     * must never be picked up as one.
+     * @returns {Element | undefined} the keep-awake guest, when the runtime allows one.
+     */
+    function ensureKeepAwake() {
+      if (state.keepAwake !== null && state.keepAwake.isConnected === true) return state.keepAwake
+      try {
+        const el = document.createElement('webview')
+        el.setAttribute('webpreferences', 'backgroundThrottling=no')
+        el.setAttribute('src', 'about:blank')
+        el.setAttribute('aria-hidden', 'true')
+        el.setAttribute('tabindex', '-1')
+        el.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none;z-index:-1'
+        document.body.append(el)
+        state.keepAwake = el
+        return el
+      } catch {
+        return undefined
+      }
+    }
+
+    /** Whether the keep-awake guest is attached, for the diagnostics report. */
+    function keepAwakeActive() {
+      return state.keepAwake !== null && state.keepAwake.isConnected === true
+    }
+
+    /** The guest process id of an attached webview, or null when it never attached. */
+    function guestIdOf(el) {
+      if (el === null || el === undefined) return null
+      try {
+        return typeof el.getWebContentsId === 'function' ? el.getWebContentsId() : null
+      } catch {
+        return null
+      }
+    }
+
     async function screenshotCommand(ctx, args) {
       const { el, tabId } = await resolveGuest(ctx, args.tabId)
       await waitForLoad(el)
+      // A window that is not on screen paints nothing, and Chromium would never answer
+      // capturePage(); one un-throttled guest makes Electron keep the whole window drawing.
+      if (state.screenshotKeepAwake !== false) ensureKeepAwake()
       // Reveal a collapsed sidebar so the capture has a real frame; a hidden window still yields
       // the last painted frame, which is returned with a staleness note.
       const painted = await ensurePainted(ctx, el, tabId)
@@ -1324,20 +1373,72 @@ window.__ModuleLoader__.load({
       }
     }
 
-    async function dispatch(ctx, command) {
-      if (command.policy !== null && typeof command.policy === 'object' && Array.isArray(command.policy.allowedHosts)) {
-        state.allowedHosts = command.policy.allowedHosts
-      }
+    /**
+     * Report client state without touching a session's tabs.
+     * Read-only and metadata only: no page text, no navigation, no mutation. It exists so a caller
+     * can tell why a browser command is refused (wrong session, no guest, window not painting).
+     */
+    async function diagnosticsCommand(ctx, args) {
       const mounted = mountedSession(ctx)
-      if (typeof command.sessionId === 'string' && command.sessionId !== '') {
-        if (mounted === undefined) {
-          throw fail('SESSION_MISMATCH', `no session is on screen in DSH Desktop, so the sidebar has no surface for ${shortSession(command.sessionId)}; select that session in the desktop window and retry`)
+      const active = activeTabId(ctx)
+      const tabs = openTabs(ctx).filter(tab => tab.kind === 'browser')
+      const el = typeof active === 'string' ? guestOf(active) : null
+      const painting = el === null ? undefined : await guestPainting(el)
+      if (args?.probeKeepAwake === true) ensureKeepAwake()
+      let capture
+      if (args?.probeCapture === true) {
+        const keepAwake = state.keepAwake ?? ensureKeepAwake()
+        if (keepAwake === undefined || keepAwake === null) {
+          capture = { ok: false, code: 'NO_GUEST', message: 'the runtime refused to create the keep-awake guest' }
+        } else {
+          const started = Date.now()
+          try {
+            const image = await withTimeout(keepAwake.capturePage(), 3_000, 'NOT_VISIBLE', 'the keep-awake guest did not answer capturePage in 3 s')
+            const size = image.getSize()
+            capture = { ok: true, ms: Date.now() - started, width: size.width, height: size.height }
+          } catch (error) {
+            capture = { ok: false, ms: Date.now() - started, code: String(error?.code ?? 'CLIENT_ERROR'), message: String(error?.message ?? error) }
+          }
         }
-        if (command.sessionId !== mounted) {
-          throw fail('SESSION_MISMATCH', `this session (${shortSession(command.sessionId)}) is not the one on screen (${shortSession(mounted)}), and a sidebar tab only exists for the session on screen; switch the DSH Desktop window to this session and retry`)
+      }
+      return {
+        clientId: state.clientId,
+        epoch: state.epoch,
+        sessionId: mounted ?? null,
+        visibility: document.visibilityState,
+        keepAwake: keepAwakeActive(),
+        keepAwakeRequested: state.screenshotKeepAwake !== false,
+        keepAwakeGuestId: guestIdOf(state.keepAwake),
+        ...(capture === undefined ? {} : { capture }),
+        activeTabId: active ?? null,
+        guestMounted: el !== null,
+        painting: painting ?? null,
+        tabs: tabs.map(tab => ({ tabId: tab.tabId, sessionId: tab.sessionId })),
+        allowedHosts: Array.isArray(state.allowedHosts) ? state.allowedHosts.length : 0,
+        webviewApi: state.capabilities.webviewApi === true,
+      }
+    }
+
+    async function dispatch(ctx, command) {
+      if (command.policy !== null && typeof command.policy === 'object') {
+        if (Array.isArray(command.policy.allowedHosts)) state.allowedHosts = command.policy.allowedHosts
+        if (typeof command.policy.screenshotKeepAwake === 'boolean') state.screenshotKeepAwake = command.policy.screenshotKeepAwake
+      }
+      // Diagnostics answer for the client as a whole, not for one session's tabs: they report
+      // metadata only and must stay readable while the session is off screen.
+      if (command.tool !== 'diagnostics') {
+        const mounted = mountedSession(ctx)
+        if (typeof command.sessionId === 'string' && command.sessionId !== '') {
+          if (mounted === undefined) {
+            throw fail('SESSION_MISMATCH', `no session is on screen in DSH Desktop, so the sidebar has no surface for ${shortSession(command.sessionId)}; select that session in the desktop window and retry`)
+          }
+          if (command.sessionId !== mounted) {
+            throw fail('SESSION_MISMATCH', `this session (${shortSession(command.sessionId)}) is not the one on screen (${shortSession(mounted)}), and a sidebar tab only exists for the session on screen; switch the DSH Desktop window to this session and retry`)
+          }
         }
       }
       switch (command.tool) {
+        case 'diagnostics': return await diagnosticsCommand(ctx, command.args ?? {})
         case 'open': return await openCommand(ctx, command.args)
         case 'tabs': return await tabsCommand(ctx, command.args)
         case 'snapshot': return await snapshotCommand(ctx, command.args)

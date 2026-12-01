@@ -87,3 +87,24 @@ test('the screenshot path probes painting and bounds capturePage', () => {
   assert.match(body, /budgetMs/, 'the capture deadline must be derived from the probe')
   assert.match(body, /browser_snapshot/, 'the failure must point at the text-only fallback')
 })
+
+test('the screenshot path raises a keep-awake guest that is not a browser tab', () => {
+  const client = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const start = client.indexOf('function ensureKeepAwake')
+  const end = client.indexOf('async function screenshotCommand', start)
+  const body = client.slice(start, end)
+  assert.match(body, /webpreferences[^\n]*backgroundThrottling=no/, 'the guest must disable background throttling')
+  assert.doesNotMatch(body, /data-sidebar-browser-frame/, 'the keep-awake guest must never look like a browser tab')
+  const shotStart = client.indexOf('async function screenshotCommand')
+  const shot = client.slice(shotStart, client.indexOf('async function consoleCommand', shotStart))
+  assert.match(shot, /ensureKeepAwake\(\)/, 'screenshotCommand must raise the keep-awake guest')
+})
+
+test('diagnostics answer without a session on screen', () => {
+  const client = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const start = client.indexOf('async function dispatch')
+  const end = client.indexOf('async function handle', start)
+  const body = client.slice(start, end)
+  assert.match(body, /command\.tool !== 'diagnostics'/, 'the session gate must skip diagnostics')
+  assert.match(body, /case 'diagnostics'/, 'dispatch must route diagnostics')
+})

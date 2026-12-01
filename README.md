@@ -89,6 +89,7 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 | `maxUploadBytes` | `10485760` | One upload, in bytes. |
 | `uploadRoots` | `[]` | Extra allowed directories; the Session workspace is always allowed. |
 | `screenshotDir` | `temp` | Where PNGs are written: `temp` (the OS temp directory, one file per Session and tab), `workspace`, or a path (`~` expands; a relative path resolves against the Session workspace). The image also arrives as a DSH attachment, so the model never depends on the file. |
+| `screenshotKeepAwake` | `true` | Before a capture, attach a hidden guest with `backgroundThrottling=no` so Electron keeps drawing while the window is minimized. Stock DSH refuses unsanctioned `<webview>` guests, so this is inert there; disable it to skip the attempt. |
 | `pollWaitMs` | `20000` | Long-poll hold time. |
 
 ## Security model

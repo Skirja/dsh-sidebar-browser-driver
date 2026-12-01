@@ -28,6 +28,7 @@ export const Config = z.object({
   maxUploadBytes: z.natural().default(10 * 1024 * 1024),
   uploadRoots: z.array(String).default([]),
   screenshotDir: z.string().default('temp'),
+  screenshotKeepAwake: z.boolean().default(true),
 })
 
 /** Whether a parsed config value is a volatile reference (`config.field.get()`). */
@@ -66,6 +67,7 @@ function resolveConfig(config) {
     maxUploadBytes: 10 * 1024 * 1024,
     uploadRoots: [],
     screenshotDir: 'temp',
+    screenshotKeepAwake: true,
     ...rest,
   }
   if (resolved.mode !== 'act' && resolved.mode !== 'read') {
@@ -161,6 +163,7 @@ export function apply(ctx, config) {
     commandTimeoutMs: resolved.commandTimeoutMs,
     commandsPerTurn: resolved.commandsPerTurn,
     allowedHosts: resolved.allowedHosts,
+    screenshotKeepAwake: resolved.screenshotKeepAwake,
   })
   ctx.effect(() => registerRoutes(ctx, core))
   registerTools(ctx, core, resolved)

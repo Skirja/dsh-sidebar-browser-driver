@@ -54,9 +54,10 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 | `browser_scroll` | read below the fold | `deltaY`, `to`, or a ref |
 | `browser_upload` | attach a file | assigns bytes in memory; never opens the OS picker |
 | `browser_wait_for` | text/selector/url appears | use this instead of sleeping |
-| `browser_screenshot` | see the page as an image | live frame needs the window visible; while hidden it returns the last painted frame |
+| `browser_screenshot` | see the page as an image | live frame needs the window visible; while hidden it returns the last painted frame, and when the page is not painting at all it fails in seconds with `NOT_VISIBLE` |
 | `browser_console` | errors/warnings | capture starts at `dom-ready` |
 | `browser_network` | requests | passive list by default; `deep:true` adds method/status |
+| `browser_tabs` (`diagnostics`) | why a command is refused | works without the session on screen: reports the session on screen, window visibility, whether a guest is mounted, and whether the page paints |
 
 ## Rules that prevent real damage
 

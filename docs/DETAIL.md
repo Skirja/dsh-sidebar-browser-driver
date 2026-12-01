@@ -62,6 +62,7 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 | `maxUploadBytes` | `10485760` | one upload, in bytes |
 | `uploadRoots` | `[]` | extra allowed directories; the session workspace is always allowed |
 | `screenshotDir` | `temp` | `temp` (OS temp directory), `workspace`, or a path; one file per session and tab, also returned as an attachment |
+| `screenshotKeepAwake` | `true` | Before capturing, attach a hidden 2×2 guest with `backgroundThrottling=no` so Electron keeps drawing while the window is minimized. Stock DSH refuses unsanctioned `<webview>` guests, so this only helps where the runtime allows one; turning it off costs nothing on stock DSH |
 
 Data leaves your machine: snapshots send page text to the model provider. Never point this plugin
 at a page whose content you would not share with the provider.
