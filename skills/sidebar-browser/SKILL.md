@@ -102,7 +102,7 @@ Act: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `browser
 |---|---|---|
 | `NO_CLIENT` | no sidebar page is connected | open DSH Desktop and a sidebar browser tab |
 | `UNSUPPORTED_HOST` | not Desktop | use the user's own browser |
-| `SESSION_MISMATCH` | calling session is not on screen | switch the desktop window to this session; a tab only exists for the session on screen |
+| `SESSION_MISMATCH` | calling session is not on screen | it already waited ~12 s for you to return; switch the desktop window to this session, then retry |
 | `NO_WEBVIEW` | tab exists but has no frame | `browser_tabs focus` the tab, then retry |
 | `NAVIGATION_FAILED` | the page never loaded (DNS, TLS, offline, blocked) | fix the address or connection; the tab stayed open with the net error in the message |
 | `TARGET_NOT_FOUND` | ref/selector gone | fresh `browser_snapshot` |

@@ -108,3 +108,17 @@ test('diagnostics answer without a session on screen', () => {
   assert.match(body, /command\.tool !== 'diagnostics'/, 'the session gate must skip diagnostics')
   assert.match(body, /case 'diagnostics'/, 'dispatch must route diagnostics')
 })
+
+test('a command waits briefly for its session to come back', () => {
+  const client = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  assert.match(client, /const SESSION_WAIT_MS = 12_000/, 'the wait must be a fixed, bounded budget')
+  const start = client.indexOf('async function dispatch')
+  const end = client.indexOf('async function handle', start)
+  const body = client.slice(start, end)
+  assert.match(body, /SESSION_WAIT_MS/, 'dispatch must wait for the session instead of failing at once')
+  assert.match(body, /await sleep\(250\)/, 'the wait must be cooperative, not a busy loop')
+  assert.match(body, /after waiting/, 'the refusal must admit that it waited')
+  const waitAt = body.indexOf('SESSION_WAIT_MS')
+  const throwAt = body.indexOf("fail('SESSION_MISMATCH'")
+  assert.ok(throwAt !== -1 && waitAt < throwAt, 'the wait must happen before the refusal')
+})

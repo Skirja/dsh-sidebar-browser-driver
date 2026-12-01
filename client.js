@@ -13,6 +13,8 @@ window.__ModuleLoader__.load({
     const RESULT_ROUTE = '/api/sidebar-browser/result'
     const BLOB_ROUTE = '/api/sidebar-browser/blob'
     const CHUNK_BYTES = 384 * 1024
+    /** How long a command waits for its session to come back on screen before it gives up. */
+    const SESSION_WAIT_MS = 12_000
     const DESTRUCTIVE = /\b(delete|remove|archive|revoke|merge|transfer|pay|purchase|deactivate|disable|close account|hapus|arsip|cabut|gabung|bayar|beli|nonaktif|matikan|tutup akun|kirim|bagikan|setujui|terbitkan|publikasi|reset)\b/i
 
     /* ------------------------------------------------------------------ */
@@ -1427,13 +1429,20 @@ window.__ModuleLoader__.load({
       // Diagnostics answer for the client as a whole, not for one session's tabs: they report
       // metadata only and must stay readable while the session is off screen.
       if (command.tool !== 'diagnostics') {
-        const mounted = mountedSession(ctx)
         if (typeof command.sessionId === 'string' && command.sessionId !== '') {
+          // A short switch to another session or workspace is the normal case, not a mistake: the
+          // sidebar unmounts, then remounts and recreates the guest the moment this session comes
+          // back. Wait for it instead of failing a turn the user is about to fix by returning.
+          if (mountedSession(ctx) !== command.sessionId) {
+            const deadline = Date.now() + SESSION_WAIT_MS
+            while (Date.now() < deadline && mountedSession(ctx) !== command.sessionId) await sleep(250)
+          }
+          const mounted = mountedSession(ctx)
           if (mounted === undefined) {
             throw fail('SESSION_MISMATCH', `no session is on screen in DSH Desktop, so the sidebar has no surface for ${shortSession(command.sessionId)}; select that session in the desktop window and retry`)
           }
           if (command.sessionId !== mounted) {
-            throw fail('SESSION_MISMATCH', `this session (${shortSession(command.sessionId)}) is not the one on screen (${shortSession(mounted)}), and a sidebar tab only exists for the session on screen; switch the DSH Desktop window to this session and retry`)
+            throw fail('SESSION_MISMATCH', `this session (${shortSession(command.sessionId)}) is not the one on screen (${shortSession(mounted)}) after waiting ${Math.round(SESSION_WAIT_MS / 1000)} s, and a sidebar tab only exists for the session on screen; switch the DSH Desktop window to this session and retry`)
           }
         }
       }
