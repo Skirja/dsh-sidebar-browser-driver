@@ -51,6 +51,17 @@ test('a URL outside the allowlist is still refused before navigation', () => {
   assert.equal(hostAllowed('docs.allowed.test', HOSTS), true)
 })
 
+test('the wildcard entry admits every host, which is the shipped default', () => {
+  assert.equal(hostAllowed('anything.test', ['*']), true)
+  assert.equal(hostAllowed('deep.sub.internal', ['*']), true)
+  assert.equal(assertHttpUrl('https://anything.test/a', ['*']), 'https://anything.test/a')
+  assert.equal(assertResultUrl('https://anything.test/a', ['*']), 'https://anything.test/a')
+  const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
+  assert.match(patch, /allowedHosts:\s*\n\s+- "\*"/, 'the shipped patch must allow every host by default')
+  const index = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
+  assert.match(index, /allowedHosts: z\.array\(String\)\.default\(\['\*'\]\)/, 'the schema default must be the wildcard')
+})
+
 test('the tool layer no longer closes a tab after a refusal', () => {
   const tools = readFileSync(new URL('../lib/tools.js', import.meta.url), 'utf8')
   assert.doesNotMatch(tools, /closeBestEffort/, 'a refusal must leave the tab open')

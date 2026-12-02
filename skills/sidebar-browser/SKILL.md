@@ -13,9 +13,10 @@ This is not a separate headless browser: a page that is not in the sidebar canno
 
 1. Desktop only. In Web mode, or with no sidebar browser tab, the tools fail with
    `UNSUPPORTED_HOST` / `NO_WEBVIEW`.
-2. The site's host must be in the plugin's `allowedHosts`; otherwise every navigation and
-   read returns `POLICY_DENIED`. Do not try to work around it; ask the user to add the host. An
-   edit applies to the next command without a plugin restart.
+2. The plugin allows every host by default (`allowedHosts: ["*"]`). If the deployment restricts
+   `allowedHosts`, a host outside the list makes every navigation and read return `POLICY_DENIED`;
+   do not work around it — ask the user to add the host. An edit applies to the next command
+   without a plugin restart.
 3. The calling session must be the one on screen. A subagent, or a session the user switched
    away from, gets `SESSION_MISMATCH`; a sidebar tab only exists for the session on screen.
 4. `browser_tabs({action:"list"})` first. Use `browser_open` for a new tab, or

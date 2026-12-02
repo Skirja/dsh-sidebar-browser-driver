@@ -12,8 +12,8 @@ It is Desktop-only. In Web mode the browser panel does not exist and the tools f
 ## Setup
 
 1. Open a browser tab in the sidebar (the panel's own "+" action works).
-2. Set `allowedHosts` in the plugin config to the sites you want the agent to use. The first
-   install ships `example.com` only; every other host is refused with `POLICY_DENIED`.
+2. By default every host is allowed (`allowedHosts: ["*"]`). To restrict the agent, set
+   `allowedHosts` to the sites it may use; a host outside the list is refused with `POLICY_DENIED`.
 3. Ask the agent to use `browser_open`.
 
 ## Tools
@@ -54,7 +54,7 @@ Mutating: `browser_open`, `browser_click`, `browser_type`, `browser_select`, `br
 
 | Key | Default | Meaning |
 |---|---|---|
-| `allowedHosts` | `[]` (patch: `example.com`) | hostnames; `*.example.com` matches subdomains; `*` allows every host. Volatile: an edit applies to the next command without a plugin restart |
+| `allowedHosts` | `*` | hostnames the agent may open; `*` (default) allows every host, `*.example.com` matches subdomains. Volatile: an edit applies to the next command without a plugin restart |
 | `mode` | `act` | `read` registers only read tools |
 | `maxSnapshotChars` | `8000` | snapshot outline cap |
 | `maxTabs` | `4` | managed browser tabs per session |

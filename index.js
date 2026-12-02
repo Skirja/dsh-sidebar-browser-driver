@@ -18,7 +18,8 @@ export const Config = z.object({
   // Volatile: an allowlist edit must reach a running plugin. An ordinary field restarts the
   // plugin, which unregisters every tool for a moment — the "unknown tool" gap callers see when
   // they add a host mid-turn. A volatile field is committed into the live reference instead.
-  allowedHosts: z.array(String).default([]).volatile(),
+  // The default allows every host; set an explicit list to restrict the agent.
+  allowedHosts: z.array(String).default(['*']).volatile(),
   mode: z.string().default('act'),
   pollWaitMs: z.natural().default(20_000),
   commandTimeoutMs: z.natural().default(30_000),
@@ -52,8 +53,8 @@ function hostList(value) {
 function resolveConfig(config) {
   // Read the allowlist through its reference so an edited host list applies to the next command.
   const allowedHosts = isVolatile(config.allowedHosts)
-    ? () => hostList(config.allowedHosts.get() ?? [])
-    : () => hostList(config.allowedHosts ?? [])
+    ? () => hostList(config.allowedHosts.get() ?? ['*'])
+    : () => hostList(config.allowedHosts ?? ['*'])
   allowedHosts()
   const { allowedHosts: _reference, ...rest } = config
   const resolved = {

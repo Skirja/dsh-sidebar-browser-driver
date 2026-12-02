@@ -3,4 +3,4 @@
       name: dsh-sidebar-browser-driver
       config:
         allowedHosts:
-          - example.com
+          - "*"

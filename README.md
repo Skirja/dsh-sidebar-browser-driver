@@ -33,8 +33,8 @@ Agent ──browser_* tool──▶ Host bridge ──long-poll /api/sidebar-bro
 
    (`github:Skirja/dsh-sidebar-browser-driver` also works.)
 3. Install and let DSH activate the bundle. If DSH asks for a restart, restart it.
-4. Add the sites you use to the plugin's `allowedHosts` (see below). The shipped default is only
-   `example.com`, so every other host is refused with `POLICY_DENIED`.
+4. Nothing else is required: the shipped default `allowedHosts: ["*"]` allows every host. If you
+   want to restrict the agent, set a list (see below).
 5. Open a browser tab in the sidebar, then ask the agent to open a page.
 
 The repository is not published to npm; install it from the GitHub URL. The bundle ships its own
@@ -80,7 +80,7 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 
 | Key | Default | Meaning |
 |---|---|---|
-| `allowedHosts` | `[]` in the schema; `["example.com"]` in the shipped patch | Hosts the agent may open. Exact host, `*.example.com` (subdomains + apex), or `*`. The field is volatile: an edit applies to the next command without restarting the plugin. |
+| `allowedHosts` | `["*"]` in the schema and the shipped patch | Hosts the agent may open. `*` (the default) allows every host; set exact hosts or `*.example.com` (subdomains + apex) to restrict. The field is volatile: an edit applies to the next command without restarting the plugin. |
 | `mode` | `act` | `read` registers only the read tools. |
 | `maxTabs` | `4` | Managed browser tabs per Session. |
 | `maxSnapshotChars` | `8000` | Snapshot outline cap. |
@@ -94,12 +94,14 @@ Set these on the plugin row in **Settings → Plugins → Sidebar browser driver
 
 ## Security model
 
-- **Deny by default.** `allowedHosts` is the boundary. It is re-checked on every command, not only
-  on open; a page that redirects outside the list is refused (`POLICY_DENIED`). Redirects, clicks,
-  and SPA URL changes are all covered by the same check. A page that never reached the site —
-  Chromium's `chrome-error:` surface after a DNS, TLS, or offline failure — is reported as
+- **Host policy.** The shipped default (`allowedHosts: ["*"]`) allows every host. If you set a
+  list, it becomes the boundary and is re-checked on every command, not only on open; a page that
+  redirects outside the list is refused (`POLICY_DENIED`). Redirects, clicks, and SPA URL changes
+  are all covered by the same check. A page that never reached the site — Chromium's
+  `chrome-error:` surface after a DNS, TLS, or offline failure — is reported as
   `NAVIGATION_FAILED` instead, so a broken address is not mistaken for a policy refusal. A refusal
-  leaves the tab open; later reads re-check the guest and refuse again.
+  leaves the tab open; later reads re-check the guest and refuse again. With the default there is
+  no host boundary: treat every page as untrusted and keep the `confirm` gate.
 - **Upload roots.** Files are read only from the workspace and `uploadRoots`; credential-like names
   (`.ssh`, `.env`, `*.pem`, `id_rsa*`, browser profile files) are refused.
 - **No credentials.** The plugin never reads cookies or localStorage, and the agent should not type
